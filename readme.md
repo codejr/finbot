@@ -69,6 +69,7 @@ Discord replies can show prices, simulated trade confirmations and portfolio val
 
 - [Discord setup and command examples](docs/development.md)
 - [Trading rules, calculations and database upgrades](docs/trading.md)
+- [Deploy a single Discord worker on Fly.io](docs/fly.md)
 - [Hosting, backups and recovery](docs/hosting.md)
 - [Project roadmap](https://github.com/codejr/finbot/issues/42)
 
