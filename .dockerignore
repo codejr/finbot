@@ -1,0 +1,8 @@
+# Only send project files and sources to the builder.
+**
+!src/Finbot.sln
+!src/.editorconfig
+!src/**/*.cs
+!src/**/*.csproj
+**/bin/
+**/obj/

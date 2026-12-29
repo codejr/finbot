@@ -1,0 +1,23 @@
+services:
+  finbot:
+    build:
+      context: .
+      target: runtime
+    restart: "on-failure:3"
+    environment:
+      database__name: "${database__name:-/data/finbot.db}"
+      discord__token: "${discord__token:-}"
+      marketdata__mode: "${marketdata__mode:-iex}"
+      iex__uri: "${iex__uri:-}"
+      iex__token: "${iex__token:-}"
+    volumes:
+      - finbot-data:/data
+  tests:
+    profiles: [test]
+    build:
+      context: .
+      target: tests
+    network_mode: none
+
+volumes:
+  finbot-data:

@@ -23,3 +23,20 @@ jobs:
       run: dotnet build ./src --no-restore
     - name: Test
       run: dotnet test ./src --no-build --verbosity normal
+
+  container:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v7
+    - name: Run offline tests in the SDK image
+      run: docker compose run --rm --build -T tests
+    - name: Verify SQLite persists across runtime containers
+      shell: bash
+      run: |
+        docker compose build finbot
+        docker compose run --rm -T finbot --migrate | tee first.log
+        grep -E 'Applied [1-9][0-9]* migration' first.log
+        docker compose run --rm -T finbot --migrate | tee second.log
+        grep -F 'Applied 0 migration' second.log

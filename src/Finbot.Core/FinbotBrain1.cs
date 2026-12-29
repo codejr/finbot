@@ -1,13 +1,11 @@
 namespace Finbot.Core;
 using System;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 using Discord;
 using Discord.Commands;
 using Discord.WebSocket;
 using Finbot.Core.IEX;
-using Finbot.Core.Portfolios;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -17,11 +15,7 @@ public class FinbotBrain : IFinbotBrain
 
     private readonly CommandService commands;
 
-    private readonly IFinDataClient finDataClient;
-
     private readonly ILogger<FinbotBrain> logger;
-
-    private readonly IPortfolioService portfolioManager;
 
     private readonly IServiceProvider services;
 
@@ -32,13 +26,11 @@ public class FinbotBrain : IFinbotBrain
         this.token = token;
         this.services = services;
         this.logger = services.GetRequiredService<ILogger<FinbotBrain>>();
-        this.portfolioManager = services.GetRequiredService<IPortfolioService>();
-        this.finDataClient = services.GetRequiredService<IFinDataClient>();
         this.client = services.GetRequiredService<DiscordSocketClient>();
         this.commands = services.GetRequiredService<CommandService>();
     }
 
-    public async Task RunAsync(CancellationToken cancellationToken)
+    public async Task StartAsync()
     {
         this.client.Log += this.LogAsync;
         this.client.Ready += this.ReadyAsync;
@@ -50,8 +42,16 @@ public class FinbotBrain : IFinbotBrain
 
         await this.client.LoginAsync(TokenType.Bot, this.token);
         await this.client.StartAsync();
+    }
 
-        await Task.Delay(Timeout.Infinite, cancellationToken);
+    public async Task StopAsync()
+    {
+        this.client.MessageReceived -= this.MessageReceivedAsync;
+        this.client.Ready -= this.ReadyAsync;
+        this.commands.CommandExecuted -= this.CommandExecutedAsync;
+        await this.client.StopAsync();
+        await this.client.LogoutAsync();
+        this.client.Log -= this.LogAsync;
     }
 
     private Task LogAsync(LogMessage log)
@@ -87,7 +87,9 @@ public class FinbotBrain : IFinbotBrain
     {
         this.logger.LogInformation($"{this.client.CurrentUser} is connected!");
 
-        return Task.CompletedTask;
+        return this.services.GetRequiredService<IFinDataClient>() is SampleFinDataClient
+            ? this.client.SetGameAsync("Finbot demo | Fixed prices")
+            : Task.CompletedTask;
     }
 
     private string GetUsage(CommandInfo command)
@@ -143,6 +145,11 @@ public class FinbotBrain : IFinbotBrain
                 case CommandError.UnmetPrecondition:
                     break;
                 case CommandError.Exception:
+                    if (result is ExecuteResult { Exception: ArgumentException { ParamName: "symbol" } } &&
+                        this.services.GetRequiredService<IFinDataClient>() is SampleFinDataClient)
+                    {
+                        await context.Channel.SendMessageAsync("Sample mode supports TSLA and AAPL for stocks, BTCUSD and ETHUSD for crypto.");
+                    }
                     break;
                 case CommandError.Unsuccessful:
                     break;
@@ -152,16 +159,14 @@ public class FinbotBrain : IFinbotBrain
             }
         }
 
-        if (result is ExecuteResult eResult)
+        if (result is ExecuteResult { Exception: { } exception })
         {
-            this.logger.LogError(eResult.Exception.ToString());
+            this.logger.LogError(exception, "Command {Command} failed", command.Value.Name);
         }
     }
 
     private async Task MessageReceivedAsync(SocketMessage rawMessage)
     {
-        this.logger.LogDebug($"Received Message: {rawMessage.Content}");
-
         var argPos = 0;
 
         // Ignore non-user messages

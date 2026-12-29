@@ -1,82 +1,96 @@
-namespace finbot;
-using System.Reflection;
+namespace Finbot.Service;
+using System;
+using System.Linq;
 using System.Threading.Tasks;
+using Discord;
 using Discord.Commands;
 using Discord.WebSocket;
 using Finbot.Core;
 using Finbot.Core.IEX;
 using Finbot.Core.Portfolios;
 using Finbot.Data;
-using Finbot.Service;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using RestSharp;
 
-internal class Program
+internal static class Program
 {
-    private static async Task Main(string[] args)
+    private static async Task<int> Main(string[] args)
     {
-        var host = CreateHostBuilder(args);
+        var migrateOnly = args is ["--migrate", ..];
+        var builder = Host.CreateApplicationBuilder(migrateOnly ? args[1..] : args);
+        var config = builder.Configuration;
+        var database = config["database:name"];
+        if (string.IsNullOrWhiteSpace(database))
+        {
+            return ConfigurationError("Set database__name to a writable SQLite file path.");
+        }
 
-        await host.RunConsoleAsync();
+        if (migrateOnly)
+        {
+            await using var db = new FinbotDataContext(database);
+            var pending = (await db.Database.GetPendingMigrationsAsync()).Count();
+            await db.Database.MigrateAsync();
+            Console.WriteLine($"SQLite ready. Applied {pending} migration(s).");
+            return 0;
+        }
+
+        var token = config["discord:token"];
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return ConfigurationError("Set discord__token to connect a bot, or use --migrate for SQLite only.");
+        }
+
+        var services = builder.Services;
+        services.AddSingleton(_ => new FinbotDataContext(database));
+        services.AddSingleton<IPortfolioService, PortfolioService>();
+        services.AddSingleton(_ => new DiscordSocketClient(new DiscordSocketConfig
+        {
+            GatewayIntents = GatewayIntents.Guilds | GatewayIntents.GuildMessages |
+                GatewayIntents.DirectMessages | GatewayIntents.MessageContent
+        }));
+        services.AddSingleton<CommandService>();
+        services.AddSingleton<IFinbotBrain>(provider => new FinbotBrain(token, provider));
+        services.AddHostedService<FinbotService>();
+
+        switch (config["marketdata:mode"]?.ToLowerInvariant() ?? "iex")
+        {
+            case "sample":
+                Console.WriteLine("Using fixed sample prices for development.");
+                services.AddSingleton<IFinDataClient, SampleFinDataClient>();
+                break;
+            case "iex":
+                var uri = config["iex:uri"];
+                var apiKey = config["iex:token"];
+                if (!Uri.TryCreate(uri, UriKind.Absolute, out var endpoint) ||
+                    endpoint.Scheme is not ("http" or "https") || string.IsNullOrWhiteSpace(apiKey))
+                {
+                    return ConfigurationError("Set iex__uri and iex__token for a compatible feed, or set marketdata__mode=sample.");
+                }
+
+                services.AddSingleton<IRestClient>(_ => new RestClient(new RestClientOptions(uri)
+                {
+                    Authenticator = new TokenAuthenticator(apiKey)
+                }));
+                services.AddSingleton<IFinDataClient>(provider => new FinDataClient(
+                    provider.GetRequiredService<IRestClient>(),
+                    provider.GetRequiredService<ILogger<FinDataClient>>()));
+                break;
+            default:
+                return ConfigurationError("Set marketdata__mode to sample or iex.");
+        }
+
+        var host = builder.Build();
+        await host.Services.GetRequiredService<FinbotDataContext>().Database.MigrateAsync();
+        await host.RunAsync();
+        return 0;
     }
 
-    public static IHostBuilder CreateHostBuilder(string[] args) =>
-    Host.CreateDefaultBuilder(args)
-        .ConfigureAppConfiguration((hostContext, config) =>
-        {
-            var env = hostContext.HostingEnvironment;
-
-            config.AddEnvironmentVariables();
-
-            if (env.IsDevelopment())
-            {
-                var appAssembly = Assembly.Load(new AssemblyName(env.ApplicationName));
-                if (appAssembly != null)
-                {
-                    config.AddUserSecrets(appAssembly, optional: true);
-                }
-            }
-        })
-        .ConfigureServices((hostContext, services) =>
-        {
-            var config = hostContext.Configuration;
-
-            var db = new FinbotDataContext(config.GetValue<string>("database:name"));
-
-            db.Database.Migrate();
-
-            services.AddSingleton<IPortfolioService, PortfolioService>();
-
-            services.AddSingleton(db);
-
-            services.AddSingleton<DiscordSocketClient>();
-
-            services.AddSingleton<CommandService>();
-
-            services.AddTransient<IFinDataClient, FinDataClient>(
-                serviceManager =>
-                {
-                    var options = new RestClientOptions(config.GetValue<string>("iex:uri"))
-                    {
-                        Authenticator = new TokenAuthenticator(config.GetValue<string>("iex:token"))
-                    };
-                    var restCLient = new RestClient(options);
-
-                    return new FinDataClient(restCLient, serviceManager.GetService<ILogger>());
-                });
-
-            services.AddTransient<IFinbotBrain, FinbotBrain>(
-                serviceManager =>
-                {
-                    var token = config.GetValue<string>("discord:token");
-
-                    return new FinbotBrain(token, serviceManager);
-                });
-
-            services.AddHostedService<FinbotService>();
-        });
+    private static int ConfigurationError(string message)
+    {
+        Console.Error.WriteLine($"{message} See docs/development.md.");
+        return 1;
+    }
 }
