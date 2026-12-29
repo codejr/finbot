@@ -7,6 +7,7 @@ services:
     environment:
       database__name: "${database__name:-/data/finbot.db}"
       discord__token: "${discord__token:-}"
+      discord__guildId: "${discord__guildId:-}"
       marketdata__mode: "${marketdata__mode:-iex}"
       iex__uri: "${iex__uri:-}"
       iex__token: "${iex__token:-}"

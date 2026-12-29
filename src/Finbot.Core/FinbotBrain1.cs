@@ -1,5 +1,6 @@
 namespace Finbot.Core;
 using System;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Discord;
@@ -9,6 +10,7 @@ using Finbot.Core.IEX;
 using Finbot.Core.Portfolios;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using SocketInteractionContext = Discord.Interactions.SocketInteractionContext;
 
 public class FinbotBrain : IFinbotBrain
 {
@@ -16,19 +18,24 @@ public class FinbotBrain : IFinbotBrain
 
     private readonly CommandService commands;
 
+    private readonly SlashCommandHandler slash;
+    private readonly ulong? guildId;
+
     private readonly ILogger<FinbotBrain> logger;
 
     private readonly IServiceProvider services;
 
     private readonly string token;
 
-    public FinbotBrain(string token, IServiceProvider services)
+    public FinbotBrain(string token, IServiceProvider services, ulong? guildId = null)
     {
         this.token = token;
         this.services = services;
         this.logger = services.GetRequiredService<ILogger<FinbotBrain>>();
         this.client = services.GetRequiredService<DiscordSocketClient>();
         this.commands = services.GetRequiredService<CommandService>();
+        this.slash = services.GetRequiredService<SlashCommandHandler>();
+        this.guildId = guildId;
     }
 
     public async Task StartAsync()
@@ -36,10 +43,12 @@ public class FinbotBrain : IFinbotBrain
         this.client.Log += this.LogAsync;
         this.client.Ready += this.ReadyAsync;
         this.client.MessageReceived += this.MessageReceivedAsync;
+        this.client.InteractionCreated += this.InteractionCreatedAsync;
 
         this.commands.CommandExecuted += this.CommandExecutedAsync;
 
         await this.commands.AddModulesAsync(typeof(FinbotBrain).Assembly, this.services);
+        await this.slash.LoadAsync();
 
         await this.client.LoginAsync(TokenType.Bot, this.token);
         await this.client.StartAsync();
@@ -48,6 +57,7 @@ public class FinbotBrain : IFinbotBrain
     public async Task StopAsync()
     {
         this.client.MessageReceived -= this.MessageReceivedAsync;
+        this.client.InteractionCreated -= this.InteractionCreatedAsync;
         this.client.Ready -= this.ReadyAsync;
         this.commands.CommandExecuted -= this.CommandExecutedAsync;
         await this.client.StopAsync();
@@ -87,10 +97,18 @@ public class FinbotBrain : IFinbotBrain
     private Task ReadyAsync()
     {
         this.logger.LogInformation($"{this.client.CurrentUser} is connected!");
+        _ = this.slash.RegisterAsync(this.guildId, this.client.Guilds.Select(guild => guild.Id));
 
         return this.services.GetRequiredService<IFinDataClient>() is SampleFinDataClient
             ? this.client.SetGameAsync("Finbot demo | Fixed prices")
             : Task.CompletedTask;
+    }
+
+    private Task InteractionCreatedAsync(SocketInteraction interaction)
+    {
+        // HandleAsync observes its own failures. Keep the gateway free for the next interaction.
+        _ = this.slash.HandleAsync(new SocketInteractionContext(this.client, interaction));
+        return Task.CompletedTask;
     }
 
     private string GetUsage(CommandInfo command)

@@ -2,6 +2,9 @@
 
 The checked-in [fly.toml](../fly.toml) runs one .NET worker in Ashburn (`iad`) with fixed sample prices. It connects outbound to Discord and exposes no HTTP service. The `always` restart policy lets the worker recover without incoming web traffic. **Run only one copy per bot token.** Two workers can process the same trade twice, and separate Fly Volumes do not share SQLite data.
 
+> [!IMPORTANT]
+> On the [Fly Free plan without a card](https://docs.fly.io/about/free-plan), Fly stops the worker after five minutes, even with `always` configured. Discord commands cannot wake it. If the logs show `Trial machine stopping`, review the plan and add a payment method on Fly for continuous operation. Then [check the Machine](#check-the-worker-and-storage) and start it if it is still stopped.
+
 One shared CPU with 512 MB of memory costs about $3.69 for 30 days in `iad`. A 1 GB volume adds $0.15, for **about $3.84 before traffic, builds, extra backups and taxes**. Check [Fly pricing and plan limits](https://docs.fly.io/about/pricing) and your organization's remaining allowance. Storage can still incur charges while the worker is stopped.
 
 ## Prepare the app
@@ -80,11 +83,12 @@ On first deploy Fly [creates a volume](https://docs.fly.io/launch/volume-storage
 
 ## Check the worker and storage
 
-After either deployment path, run `fly status --app "$APP"`, `fly volumes list --app "$APP"` and `fly logs --app "$APP" --no-tail`.
+After either deployment path, run `fly status --app "$APP"`, `fly volumes list --app "$APP"` and `fly logs --app "$APP" --no-tail`. If the Machine is stopped after resolving a trial limit, use `fly machine start <machine-id> --app "$APP" --wait` with the ID from `fly status`.
 
 - Verify one started Machine with one attached volume in the same region. Record their IDs below. The `--ha=false` flag prevents spare Machines on initial deployment. It does not remove existing replicas.
-- Look for the sample prices message and `is connected!` in the logs. A started Machine alone does not establish that Discord login succeeded.
-- On a fresh test account send `!help`, `!buy TSLA 2` and `!portfolio`. Expect $99,800 cash and $100,000 total value. Restart and confirm that `!portfolio` still shows the same holding and balance.
+- Look for the sample prices message, `is connected!` and `Registered 11 slash commands in global scope` in the logs. Leave `discord__guildId` unset on Fly. The worker uses the existing token to replace this bot's global slash commands, then removes its server-specific copies. Check the removal count and any cleanup errors in the logs.
+- In Discord select Finbot's `/help` and `/price symbol:TSLA`. Expect a private command list and a public $100 quote. These checks leave balances untouched. If the commands are missing, see [Discord troubleshooting](development.md#configuration-and-troubleshooting).
+- On a fresh test account run `/buy symbol:TSLA quantity:2` and `/portfolio`. Expect $99,800 cash and $100,000 total value. Restart and confirm that `/portfolio` still shows the same holding and balance.
 
 ```bash
 read -rp 'Machine ID: ' MACHINE
