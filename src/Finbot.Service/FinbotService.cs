@@ -3,33 +3,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using Finbot.Core;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 
-public class FinbotService : IHostedService
+public class FinbotService(IFinbotBrain bot) : IHostedService
 {
-    private readonly ILogger<FinbotService> logger;
+    public Task StartAsync(CancellationToken cancellationToken) => bot.StartAsync();
 
-    private readonly IFinbotBrain bot;
-
-    public FinbotService(ILogger<FinbotService> logger, IFinbotBrain bot)
-    {
-        this.logger = logger;
-        this.bot = bot;
-    }
-
-    public Task StartAsync(CancellationToken cancellationToken)
-    {
-        this.logger.LogInformation("Starting service...");
-
-        _ = this.bot.RunAsync(cancellationToken);
-
-        return Task.CompletedTask;
-    }
-
-    public Task StopAsync(CancellationToken cancellationToken)
-    {
-        this.logger.LogInformation("Stopping");
-
-        return Task.CompletedTask;
-    }
+    public Task StopAsync(CancellationToken cancellationToken) => bot.StopAsync();
 }
