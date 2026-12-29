@@ -71,3 +71,7 @@ Discord replies can show prices, simulated trade confirmations and portfolio val
 - [Trading rules, calculations and database upgrades](docs/trading.md)
 - [Hosting, backups and recovery](docs/hosting.md)
 - [Project roadmap](https://github.com/codejr/finbot/issues/42)
+
+## License
+
+Finbot is licensed under the [MIT License](LICENSE).
