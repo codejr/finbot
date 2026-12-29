@@ -1,5 +1,10 @@
 # Finbot
 
+> [!IMPORTANT]
+> **[IEX Cloud has shut down](https://www.alphavantage.co/iexcloud_shutdown_analysis_and_migration/).** Finbot can no longer fetch stock or cryptocurrency prices from its original provider. For now, market quotes require a separate IEX-compatible API endpoint and key. We’re [evaluating alternative providers](https://github.com/codejr/finbot/issues/10) to restore this feature.
+>
+> In the meantime, set `marketdata__mode=sample` to [run Finbot with fixed prices](docs/development.md) without a market data key.
+
 Finbot is a free, self-hosted **paper trading simulator for Discord**. Each participant starts with **$100,000 in virtual cash** and can practice buying and selling stocks and cryptocurrency. All trades are simulated. Finbot never connects to a brokerage or moves real money.
 
 You can run the same exercise with friends, check the math by hand, then follow the calculation through the C# code and automated tests. The exercises use fixed sample prices and work without a market data account.
@@ -56,7 +61,7 @@ The second command initializes SQLite and exits. Repeat it to check that the dat
 
 ## Market data
 
-Sample mode makes no external price requests. Since [IEX Cloud shut down](https://www.alphavantage.co/iexcloud_shutdown_analysis_and_migration/), we have been [evaluating data providers](https://github.com/codejr/finbot/issues/10) for optional exercises using end-of-day prices. [Alpha Vantage](https://www.alphavantage.co/) is one candidate. Finbot does not currently integrate with it.
+Sample mode makes no external price requests. [Alpha Vantage](https://www.alphavantage.co/) is one candidate for exercises using end-of-day prices. Its API key won’t work with Finbot’s current IEX client.
 
 Discord replies can show prices, simulated trade confirmations and portfolio values to multiple people. Before using an external feed, confirm that the provider permits shared display, simulated trades and storage of execution prices. Keep API keys private.
 
