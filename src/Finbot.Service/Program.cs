@@ -55,7 +55,19 @@ internal static class Program
                 GatewayIntents.DirectMessages | GatewayIntents.MessageContent
         }));
         services.AddSingleton<CommandService>();
-        services.AddSingleton<IFinbotBrain>(provider => new FinbotBrain(token, provider));
+        ulong? guildId = null;
+        if (!string.IsNullOrWhiteSpace(config["discord:guildId"]))
+        {
+            if (!ulong.TryParse(config["discord:guildId"], out var id) || id == 0)
+            {
+                return ConfigurationError("Set discord__guildId to a valid Discord server ID or leave it empty.");
+            }
+            guildId = id;
+        }
+
+        services.AddSingleton(provider => SlashCommandHandler.CreateService(provider.GetRequiredService<DiscordSocketClient>().Rest));
+        services.AddSingleton<SlashCommandHandler>();
+        services.AddSingleton<IFinbotBrain>(provider => new FinbotBrain(token, provider, guildId));
         services.AddHostedService<FinbotService>();
 
         switch (config["marketdata:mode"]?.ToLowerInvariant() ?? "iex")

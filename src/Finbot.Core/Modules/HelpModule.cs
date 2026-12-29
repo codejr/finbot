@@ -14,7 +14,8 @@ public class HelpModule : ModuleBase<SocketCommandContext>
     public async Task Help()
     {
         var commands = this.commandService.Commands.ToList();
-        var embedBuilder = new EmbedBuilder().WithTitle("Help").WithColor(Color.Green);
+        var embedBuilder = new EmbedBuilder().WithTitle("Help").WithColor(Color.Green)
+            .WithDescription("You can also use slash commands. Type `/help` to see the available options.");
 
         foreach (var command in commands)
         {

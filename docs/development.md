@@ -34,11 +34,19 @@ The migration command **updates the specified file**. The relative path `finbot.
 ## Connect a development server
 
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications). Use its **Bot** page to generate a token. Keep it private. If it leaks, reset it there.
-2. On the **Bot** page, enable **Message Content Intent** under **Privileged Gateway Intents**. The current commands read messages starting with `!`. Member and presence intents are unnecessary.
-3. Under **Installation**, configure **Guild Install** with the `bot` scope and **View Channels**, **Send Messages** and **Embed Links** permissions. Use the install link to add the bot to a server you manage. Check channel permission overrides.
+2. On the **Bot** page, enable **Message Content Intent** under **Privileged Gateway Intents**. The worker still requests this intent to support commands starting with `!`. Member and presence intents are unnecessary.
+3. Under **Installation**, configure **Guild Install** with the `bot` scope and **View Channels**, **Send Messages** and **Embed Links** permissions. Discord includes [`applications.commands` with the `bot` scope](https://docs.discord.com/developers/interactions/application-commands#authorizing-your-application). Use the install link to add the bot to a server you manage. Allow players to **Use Application Commands** in the test channel.
 4. Choose **one** of the run methods below. Running two processes with the same token can cause duplicate trades.
 
-The worker receives events over the Discord Gateway. It needs outbound connectivity. Leave the interactions endpoint blank. There are no slash commands to register.
+The worker receives events over the Discord Gateway. It needs outbound connectivity. Leave **Interactions Endpoint URL** blank. Finbot registers slash commands globally when Discord connects.
+
+For fast updates during development, use a separate test application and register commands in one server. Enable **Developer Mode** in Discord's advanced settings, then right-click the server and select **Copy Server ID**. Set `discord__guildId` in Compose's `.env` or run the following before starting the SDK worker.
+
+```sh
+dotnet user-secrets set "discord:guildId" "<test-server-id>" --project src/Finbot.Service
+```
+
+Changing registration scope leaves commands in the previous scope. Keep the test application separate from the production bot.
 
 ### Run with Compose
 
@@ -69,21 +77,25 @@ The SDK does not load Compose's `.env`. Environment variables override user secr
 
 ## Check the commands
 
-Wait for the connected message in the logs. In an ordinary test channel, send `!help` without mentioning the bot. On a fresh account, use the following sequence.
+Wait for `is connected!` and `Registered 11 slash commands` in the logs. Type `/` in the test channel, choose Finbot's command and fill in its options. Sample symbols autocomplete as you type. In a server, quotes and `!` replies appear in the channel. Other slash replies are visible only to the caller.
 
-| Message | Expected result with sample prices |
-| --- | --- |
-| `!price TSLA` | A $100 unit price |
-| `!buy TSLA 2` | Two shares for $200 |
-| `!buycrypto BTCUSD 0.125` | A fractional holding for $5,000 |
-| `!portfolio` | $94,800 cash, $100,000 total value and $0 unrealized profit |
-| `!sell TSLA 1` | One share left |
-| `!sellcrypto BTCUSD` | All Bitcoin sold |
-| `!liquidate` | Remaining share sold, cash back to $100,000 |
+On a fresh account, run **one command per row**. Both forms use the same portfolio, keyed by Discord user ID across servers.
 
-Restart the worker before the sale and check `!portfolio` again to verify persistence. Try `!sell TSLA 0` and `!buy UNKNOWN 1` to check that each rejection leaves the account unchanged. See the [trading rules](trading.md) for pricing, precision and liquidation. Also try `!help` in a DM if the server allows DMs. Currency formatting depends on the host locale.
+| Slash command | Message command and alias | Expected result with sample prices |
+| --- | --- | --- |
+| `/help` | `!help` | Command guide |
+| `/price symbol:TSLA` | `!price TSLA` (`!p`) | A $100 unit price |
+| `/pricecrypto symbol:BTCUSD` | `!pricecrypto BTCUSD` (`!pc`) | A $40,000 unit price |
+| `/buy symbol:TSLA quantity:2` | `!buy TSLA 2` (`!b`) | Two shares for $200 |
+| `/buycrypto symbol:BTCUSD quantity:0.125` | `!buycrypto BTCUSD 0.125` (`!bc`) | A fractional holding for $5,000 |
+| `/portfolio` | `!portfolio` (`!pf`) | $94,800 cash, $100,000 total value and $0 unrealized profit |
+| `/sell symbol:TSLA quantity:1` | `!sell TSLA 1` | One share left |
+| `/sellcrypto symbol:BTCUSD` | `!sellcrypto BTCUSD` (`!sc`) | All Bitcoin sold |
+| `/liquidate confirm:True` | `!liquidate` (`!sellall`) | Remaining share sold, cash back to $100,000 |
 
-Use `!pricecrypto ETHUSD` for a crypto quote and `!portfolio @player` to view another player. Omit the quantity to sell an entire position. Only the bot owner can run `!setbalance @player 50000` or `!liquidate @player`. A player's account currently follows their Discord user ID across servers.
+Restart the worker before the sale and check `/portfolio` again to verify persistence. Try `/buy symbol:UNKNOWN quantity:1` and `/liquidate confirm:False` to check that each rejection leaves the account unchanged. See the [trading rules](trading.md) for pricing, precision and liquidation. Currency formatting depends on the host locale.
+
+Use `/portfolio user:@player` or `!portfolio @player` to view another player. Omit the quantity to sell an entire position. Only the bot owner can run `/setbalance user:@player balance:50000 confirm:True` or `/forceliquidate user:@player confirm:True`. The equivalent owner messages `!setbalance @player 50000` (`!sb`) and `!liquidate @player` take effect immediately.
 
 ## Configuration and troubleshooting
 
@@ -91,12 +103,15 @@ Use `!pricecrypto ETHUSD` for a crypto quote and `!portfolio @player` to view an
 | --- | --- |
 | `database__name` | SQLite file path, required. Compose defaults to `/data/finbot.db`. |
 | `discord__token` | Raw Discord bot token, required for a connected worker. |
+| `discord__guildId` | Optional numeric test server ID. Leave empty to register commands globally. |
 | `marketdata__mode` | `sample` selects fixed quotes. Omission preserves the legacy `iex` client. |
 | `iex__uri`, `iex__token` | Required only for a separately supplied IEX-compatible API in `iex` mode. |
 
 Sample mode supports TSLA ($100), AAPL ($150), BTCUSD ($40,000) and ETHUSD ($2,000). These are synthetic values. Use a separate database for other providers so sample symbols and prices cannot affect an existing game.
 
-- **Connected but commands are silent** — Check the message prefix, channel permissions and [Message Content intent](https://docs.discord.com/developers/events/gateway#message-content-intent). A successful DM alone does not verify guild message access. A Gateway 4014 error can indicate a disabled privileged intent.
+- **No slash commands** — Check the registration log, the target server ID and the bot installation. Global updates can take time to appear. Reopen Discord, check **Server Settings → Integrations** for command restrictions and verify **Use Application Commands** for the player's role and channel.
+- **Discord says the application did not respond** — Check the worker logs, confirm the bot is connected and leave **Interactions Endpoint URL** blank. Check `/portfolio` before repeating any trade whose reply failed.
+- **No response to `!`** — Check the message prefix, channel permissions and [Message Content intent](https://docs.discord.com/developers/events/gateway#message-content-intent). A successful DM alone does not verify guild message access. A Gateway 4014 error can indicate a disabled privileged intent.
 - **No quotes** — Check the mode and symbol. [IEX Cloud retired in 2024](https://www.alphavantage.co/iexcloud_shutdown_analysis_and_migration/). An Alpha Vantage key will not work with these routes. For another compatible feed, confirm display rights, attribution and rate limits. If throttled, stop retrying and wait for the provider's retry window.
 - **SQLite cannot open the file** — Check the parent directory and write access. For containers keep the file under `/data`. See [hosting and recovery](hosting.md).
 - **Configuration errors** — Use double underscores in environment variables and colons in user secrets. Keep real credentials out of commits, issue reports and logs. Share `docker compose config --quiet` results instead of the rendered configuration, which may include tokens.

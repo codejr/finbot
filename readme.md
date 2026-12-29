@@ -13,14 +13,16 @@ You can run the same exercise with friends, check the math by hand, then follow 
 
 Follow the [setup guide](docs/development.md) to connect a test bot to a private Discord server with `marketdata__mode=sample`. Start with a fresh account. The prices below are fictional.
 
-**What happens to your total portfolio value when you spend $400 on two different assets?** Predict the result before running `!portfolio`.
+Type `/help` in Discord and select Finbot. Price quotes are public. Other slash replies are visible only to you. The [original `!` commands](docs/development.md#check-the-commands) still work and share the same account.
+
+**What happens to your total portfolio value when you spend $400 on two different assets?** Predict the result before running `/portfolio`.
 
 | Discord command | What to look for |
 | --- | --- |
-| `!price TSLA` | The sample price is $100 per share. |
-| `!buy TSLA 2` | Two shares cost $200. |
-| `!buycrypto BTCUSD 0.005` | At $40,000 per bitcoin, this fraction also costs $200. |
-| `!portfolio` | You have $99,600 in cash and $400 in holdings. Total value is still $100,000 and unrealized profit is $0. |
+| `/price symbol:TSLA` | The sample price is $100 per share. |
+| `/buy symbol:TSLA quantity:2` | Two shares cost $200. |
+| `/buycrypto symbol:BTCUSD quantity:0.005` | At $40,000 per bitcoin, this fraction also costs $200. |
+| `/portfolio` | You have $99,600 in cash and $400 in holdings. Total value is still $100,000 and unrealized profit is $0. |
 
 The purchases moved $400 from cash into holdings. At these prices, your portfolio is still worth exactly what you started with.
 

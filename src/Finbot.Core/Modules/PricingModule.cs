@@ -14,7 +14,7 @@ public class PricingModule : ModuleBase<SocketCommandContext>
     // Show sub-cent execution prices without suggesting that cheap assets are free.
     internal static string Dollars(decimal amount) => $"${amount:0.00##########################}";
 
-    private static string FormatPrice(Quote quote, decimal quantity) =>
+    internal static string FormatPrice(Quote quote, decimal quantity) =>
         $":moneybag: Price for {quantity} of **{quote.Symbol}** at **{Dollars(quote.ValueFor(quantity))}**";
 
     [Command("price")]
