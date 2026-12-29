@@ -38,7 +38,7 @@ The migration command **updates the specified file**. The relative path `finbot.
 3. Under **Installation**, configure **Guild Install** with the `bot` scope and **View Channels**, **Send Messages** and **Embed Links** permissions. Discord includes [`applications.commands` with the `bot` scope](https://docs.discord.com/developers/interactions/application-commands#authorizing-your-application). Use the install link to add the bot to a server you manage. Allow players to **Use Application Commands** in the test channel.
 4. Choose **one** of the run methods below. Running two processes with the same token can cause duplicate trades.
 
-The worker receives events over the Discord Gateway. It needs outbound connectivity. Leave **Interactions Endpoint URL** blank. Finbot registers slash commands globally when Discord connects.
+The worker receives events over the Discord Gateway. It needs outbound connectivity. Leave **Interactions Endpoint URL** blank. When Discord connects, Finbot replaces this application's global slash commands with the current set. Once registration succeeds, it removes this application's server-specific slash commands so old versions cannot hide the global ones. User and message context menus are preserved.
 
 For fast updates during development, use a separate test application and register commands in one server. Enable **Developer Mode** in Discord's advanced settings, then right-click the server and select **Copy Server ID**. Set `discord__guildId` in Compose's `.env` or run the following before starting the SDK worker.
 
@@ -46,7 +46,7 @@ For fast updates during development, use a separate test application and registe
 dotnet user-secrets set "discord:guildId" "<test-server-id>" --project src/Finbot.Service
 ```
 
-Changing registration scope leaves commands in the previous scope. Keep the test application separate from the production bot.
+With a test server ID, Finbot replaces slash commands only in that server. Global commands and other servers stay untouched. Keep the test application separate from the production bot.
 
 ### Run with Compose
 
@@ -77,7 +77,7 @@ The SDK does not load Compose's `.env`. Environment variables override user secr
 
 ## Check the commands
 
-Wait for `is connected!` and `Registered 11 slash commands` in the logs. Type `/` in the test channel, choose Finbot's command and fill in its options. Sample symbols autocomplete as you type. In a server, quotes and `!` replies appear in the channel. Other slash replies are visible only to the caller.
+Wait for `is connected!` and `Registered 11 slash commands` in the logs. Type `/` in the test channel, choose Finbot's command and fill in its options. Sample symbols autocomplete as you type. Finbot immediately acknowledges each slash command with Discord's loading indicator, then updates the same reply with the result or error. In a server, quotes and `!` replies appear in the channel. Other slash replies are visible only to the caller.
 
 On a fresh account, run **one command per row**. Both forms use the same portfolio, keyed by Discord user ID across servers.
 

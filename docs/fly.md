@@ -86,7 +86,7 @@ On first deploy Fly [creates a volume](https://docs.fly.io/launch/volume-storage
 After either deployment path, run `fly status --app "$APP"`, `fly volumes list --app "$APP"` and `fly logs --app "$APP" --no-tail`. If the Machine is stopped after resolving a trial limit, use `fly machine start <machine-id> --app "$APP" --wait` with the ID from `fly status`.
 
 - Verify one started Machine with one attached volume in the same region. Record their IDs below. The `--ha=false` flag prevents spare Machines on initial deployment. It does not remove existing replicas.
-- Look for the sample prices message, `is connected!` and `Registered 11 slash commands in global scope` in the logs. Global registration uses the existing bot token. Leave `discord__guildId` unset on Fly.
+- Look for the sample prices message, `is connected!` and `Registered 11 slash commands in global scope` in the logs. Leave `discord__guildId` unset on Fly. The worker uses the existing token to replace this bot's global slash commands, then removes its server-specific copies. Check the removal count and any cleanup errors in the logs.
 - In Discord select Finbot's `/help` and `/price symbol:TSLA`. Expect a private command list and a public $100 quote. These checks leave balances untouched. If the commands are missing, see [Discord troubleshooting](development.md#configuration-and-troubleshooting).
 - On a fresh test account run `/buy symbol:TSLA quantity:2` and `/portfolio`. Expect $99,800 cash and $100,000 total value. Restart and confirm that `/portfolio` still shows the same holding and balance.
 

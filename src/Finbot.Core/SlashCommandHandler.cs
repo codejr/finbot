@@ -1,5 +1,6 @@
 namespace Finbot.Core;
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Discord;
@@ -26,7 +27,7 @@ public sealed partial class SlashCommandHandler(InteractionService commands, ISe
 
     public Task LoadAsync() => commands.AddModuleAsync<SlashModule>(services);
 
-    public async Task RegisterAsync(ulong? guildId)
+    public async Task RegisterAsync(ulong? guildId, IEnumerable<ulong> connectedGuilds)
     {
         // Ready can fire again after a gateway reconnect.
         if (Interlocked.Exchange(ref this.registered, 1) != 0)
@@ -36,23 +37,42 @@ public sealed partial class SlashCommandHandler(InteractionService commands, ISe
 
         try
         {
-            if (guildId.HasValue)
-            {
-                await commands.RegisterCommandsToGuildAsync(guildId.Value, deleteMissing: false);
-            }
-            else
-            {
-                await commands.RegisterCommandsGloballyAsync(deleteMissing: false);
-            }
-
+            await SlashCommandRegistration.ReplaceAsync(commands, guildId);
             Registered(logger, commands.SlashCommands.Count,
                 guildId.HasValue ? "the test guild" : "global scope");
+
+            if (!guildId.HasValue && !await this.ClearGuildOverridesAsync(connectedGuilds))
+            {
+                // Retry incomplete cleanup on the next Ready event.
+                Interlocked.Exchange(ref this.registered, 0);
+            }
         }
         catch (Exception ex)
         {
             Interlocked.Exchange(ref this.registered, 0);
             RegistrationFailed(logger, ex);
         }
+    }
+
+    private async Task<bool> ClearGuildOverridesAsync(IEnumerable<ulong> connectedGuilds)
+    {
+        var complete = true;
+        var removed = 0;
+        foreach (var server in connectedGuilds)
+        {
+            try
+            {
+                removed += await SlashCommandRegistration.ClearGuildAsync(commands.RestClient, server);
+            }
+            catch (Exception ex)
+            {
+                complete = false;
+                CleanupFailed(logger, server, ex);
+            }
+        }
+
+        GuildCommandsRemoved(logger, removed);
+        return complete;
     }
 
     public async Task HandleAsync(IInteractionContext context)
@@ -74,7 +94,8 @@ public sealed partial class SlashCommandHandler(InteractionService commands, ISe
                 return;
             }
 
-            // A failed acknowledgement must never be followed by a trade.
+            // Show Discord's loading indicator before any validation, pricing or database work.
+            // Every result edits this response. A failed acknowledgement must never trigger a trade.
             await slash.DeferAsync(ephemeral: slash.Data.Name is not ("price" or "pricecrypto"));
             try
             {
@@ -84,7 +105,7 @@ public sealed partial class SlashCommandHandler(InteractionService commands, ISe
                     return;
                 }
 
-                var result = await commands.ExecuteCommandAsync(context, services);
+                var result = await this.ExecuteAsync(context);
                 if (!result.IsSuccess)
                 {
                     var error = result is ExecuteResult execution ? execution.Exception?.GetBaseException() : null;
@@ -117,6 +138,20 @@ public sealed partial class SlashCommandHandler(InteractionService commands, ISe
         }
     }
 
+    private async Task<IResult> ExecuteAsync(IInteractionContext context)
+    {
+        try
+        {
+            return await commands.ExecuteCommandAsync(context, services);
+        }
+        catch (Exception ex)
+        {
+            // Dispatch or a precondition can throw before Discord.Net returns a result.
+            // Resolve the pending response through the same error path as command failures.
+            return ExecuteResult.FromError(ex);
+        }
+    }
+
     internal static Task<IUserMessage> EditResponseAsync(IDiscordInteraction command, string text) =>
         command.ModifyOriginalResponseAsync(reply =>
         {
@@ -129,6 +164,12 @@ public sealed partial class SlashCommandHandler(InteractionService commands, ISe
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Slash command registration failed. Check the Discord installation and guild ID")]
     private static partial void RegistrationFailed(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Removed {Count} server-specific slash commands")]
+    private static partial void GuildCommandsRemoved(ILogger logger, int count);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Could not remove old Finbot slash commands for guild {GuildId}")]
+    private static partial void CleanupFailed(ILogger logger, ulong guildId, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Discord interaction {Id} failed with {Error}")]
     private static partial void InteractionFailed(ILogger logger, ulong id, string error);

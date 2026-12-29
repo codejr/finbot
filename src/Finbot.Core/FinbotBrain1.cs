@@ -1,5 +1,6 @@
 namespace Finbot.Core;
 using System;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Discord;
@@ -96,7 +97,7 @@ public class FinbotBrain : IFinbotBrain
     private Task ReadyAsync()
     {
         this.logger.LogInformation($"{this.client.CurrentUser} is connected!");
-        _ = this.slash.RegisterAsync(this.guildId);
+        _ = this.slash.RegisterAsync(this.guildId, this.client.Guilds.Select(guild => guild.Id));
 
         return this.services.GetRequiredService<IFinDataClient>() is SampleFinDataClient
             ? this.client.SetGameAsync("Finbot demo | Fixed prices")

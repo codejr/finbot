@@ -8,6 +8,7 @@ using Discord.Interactions;
 using Discord.WebSocket;
 using Finbot.Core;
 using Finbot.Core.IEX;
+using Finbot.Core.IEX.Models;
 using Finbot.Core.Portfolios;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -99,6 +100,54 @@ public sealed class SlashCommandTests : IAsyncLifetime, IAsyncDisposable
         Assert.Equal(0.125m, Assert.Single((await this.store.LoadAsync()).Positions).Quantity);
         await this.SendAsync("sellcrypto", ("symbol", "BTCUSD"));
         Assert.Equal(100_000m, (await this.store.LoadAsync()).CashBalance);
+    }
+
+    [Fact]
+    public async Task SlowTradeAcknowledgesImmediatelyThenEditsTheSameResponse()
+    {
+        var acknowledged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var quote = new TaskCompletionSource<ISecurityPrice>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowFeed = new TestQuotes((_, _) =>
+        {
+            requested.SetResult();
+            return quote.Task;
+        });
+        await using var provider = new ServiceCollection()
+            .AddSingleton<IFinDataClient>(slowFeed)
+            .AddSingleton<IPortfolioService>(this.store.Service(slowFeed))
+            .BuildServiceProvider();
+        var handler = new SlashCommandHandler(this.commands, provider, NullLogger<SlashCommandHandler>.Instance);
+        var command = this.CreateCommand("buy", ("symbol", "TSLA"), ("quantity", 2L));
+        command.DeferAsync(true).Returns(acknowledged.Task);
+
+        var pending = handler.HandleAsync(this.context);
+        await command.Received(1).DeferAsync(true);
+        Assert.False(requested.Task.IsCompleted);
+        acknowledged.SetResult();
+        await requested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Empty(this.replies);
+        Assert.False(pending.IsCompleted);
+
+        quote.SetResult(new StockQuote { Symbol = "TSLA", LatestPrice = 100m });
+        await pending;
+        Assert.Contains("Bought", Assert.Single(this.replies).Content.Value);
+        await command.Received(1).ModifyOriginalResponseAsync(Arg.Any<Action<MessageProperties>>());
+        Assert.DoesNotContain(command.ReceivedCalls(), call =>
+            call.GetMethodInfo().Name is "RespondAsync" or "FollowupAsync");
+    }
+
+    [Fact]
+    public async Task FailedOwnerLookupResolvesThePendingResponseWithoutLeakingDetails()
+    {
+        this.context.Client.GetApplicationInfoAsync().Returns(
+            Task.FromException<IApplication>(new InvalidOperationException("private API details")));
+        var response = await this.SendAsync("setbalance", ("user", this.context.User),
+            ("balance", "500"), ("confirm", true));
+        Assert.Contains("Unable to complete", response.Content.Value);
+        Assert.DoesNotContain("private API details", response.Content.Value);
+        using var db = this.store.CreateDbContext();
+        Assert.Empty(db.Portfolios);
     }
 
     [Fact]
