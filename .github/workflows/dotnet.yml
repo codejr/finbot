@@ -1,16 +1,18 @@
-name: .NET
+name: Finbot CI and deploy
 
 on:
   push:
-    branches: [ master ]
+    branches: [ master, main ]
   pull_request:
-    branches: [ master ]
+    branches: [ master, main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   fly-config:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
     - uses: actions/checkout@v7
     - uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa
@@ -37,7 +39,6 @@ jobs:
         assert database.parent == pathlib.PurePosixPath(mount["destination"]), "SQLite must live on the Fly Volume"
 
   build:
-
     runs-on: ubuntu-latest
 
     steps:
@@ -55,8 +56,6 @@ jobs:
 
   container:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
     - uses: actions/checkout@v7
     - name: Run offline tests in the SDK image
@@ -67,5 +66,46 @@ jobs:
         docker compose build finbot
         docker compose run --rm -T finbot --migrate | tee first.log
         grep -E 'Applied [1-9][0-9]* migration' first.log
-        docker compose run --rm -T finbot --migrate | tee second.log
+        docker compose run --name migration-check -T finbot --migrate | tee second.log
         grep -F 'Applied 0 migration' second.log
+    - name: Save the exact image that passed the migration check
+      shell: bash
+      run: |
+        docker tag "$(docker inspect --format '{{.Image}}' migration-check)" "finbot:$GITHUB_SHA"
+        docker image save --output "$RUNNER_TEMP/finbot.tar" "finbot:$GITHUB_SHA"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: github.event_name != 'pull_request'
+      with:
+        name: finbot-runtime
+        path: ${{ runner.temp }}/finbot.tar
+        if-no-files-found: error
+        retention-days: 1
+        overwrite: true
+
+  deploy:
+    needs: [fly-config, build, container]
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: Prod
+    concurrency:
+      group: finbot-fly-production
+      cancel-in-progress: false
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: finbot-runtime
+        path: ${{ runner.temp }}
+    - name: Load the tested runtime
+      run: docker image load --input "$RUNNER_TEMP/finbot.tar"
+    - uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa
+      with:
+        version: "0.5.44"
+    - name: Publish and deploy one Fly worker
+      env:
+        FLY_APP_NAME: ${{ vars.FLY_APP_NAME }}
+        FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      run: bash .github/scripts/deploy-fly.sh
