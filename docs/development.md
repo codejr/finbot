@@ -76,12 +76,12 @@ Wait for the connected message in the logs. In an ordinary test channel, send `!
 | `!price TSLA` | A $100 unit price |
 | `!buy TSLA 2` | Two shares for $200 |
 | `!buycrypto BTCUSD 0.125` | A fractional holding for $5,000 |
-| `!portfolio` | $94,800 cash and $100,000 total value |
+| `!portfolio` | $94,800 cash, $100,000 total value and $0 unrealized profit |
 | `!sell TSLA 1` | One share left |
 | `!sellcrypto BTCUSD` | All Bitcoin sold |
 | `!liquidate` | Remaining share sold, cash back to $100,000 |
 
-Restart the worker before the sale and check `!portfolio` again to verify persistence. Also try `!help` in a DM if the server allows DMs. Currency formatting depends on the host locale.
+Restart the worker before the sale and check `!portfolio` again to verify persistence. Try `!sell TSLA 0` and `!buy UNKNOWN 1` to check that each rejection leaves the account unchanged. See the [trading rules](trading.md) for pricing, precision and liquidation. Also try `!help` in a DM if the server allows DMs. Currency formatting depends on the host locale.
 
 Use `!pricecrypto ETHUSD` for a crypto quote and `!portfolio @player` to view another player. Omit the quantity to sell an entire position. Only the bot owner can run `!setbalance @player 50000` or `!liquidate @player`. A player's account currently follows their Discord user ID across servers.
 

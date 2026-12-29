@@ -1,223 +1,207 @@
 namespace Finbot.Core.Portfolios;
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Finbot.Core.IEX;
-using Finbot.Core.IEX.Models;
 using Finbot.Core.Models;
 using Finbot.Data;
 using Finbot.Data.Models;
 using Microsoft.EntityFrameworkCore;
 
-public class PortfolioService : IPortfolioService
+public sealed class PortfolioService(IFinDataClient client, IDbContextFactory<FinbotDataContext> factory) : IPortfolioService
 {
-    private const decimal defaultBalance = 100_000;
-
-    private readonly IFinDataClient client;
-
-    private readonly FinbotDataContext db;
-
-    public PortfolioService(IFinDataClient client, FinbotDataContext db)
-    {
-        this.client = client;
-        this.db = db;
-    }
-
-    private async Task<ISecurityPrice> GetPriceAsync(string symbol, SecurityType securityType) => securityType == SecurityType.Crypto ?
-            await this.client.GetCryptoPriceAsync(symbol) :
-            await this.client.GetPriceAsync(symbol);
-
-    private async Task<Portfolio> EnrichPortfolioAsync(Portfolio portfolio)
-    {
-        var secPrices = (await Task.WhenAll(portfolio.Positions.Select(m => this.GetPriceAsync(m.Symbol, m.SecurityType))))
-            .ToDictionary(m => m.Symbol.ToUpper(), m => m.Price);
-
-        foreach (var position in portfolio.Positions)
-        {
-            position.LatestPrice = secPrices[position.Symbol.ToUpper()] ?? 0;
-        }
-
-        return portfolio;
-    }
+    private const decimal DefaultBalance = 100_000m;
 
     public async Task<Portfolio> GetPortfolioAsync(ulong userId)
     {
-        var uid = userId.ToString();
+        var portfolio = await this.ReadAsync(userId)
+            ?? await this.UpdateAsync(userId, p => p);
 
-        var portfolio = await this.db.Portfolios
-            .AsQueryable()
-            .Include(m => m.Positions)
-            .FirstOrDefaultAsync(m => m.DiscordUserId == uid);
-
-        if (portfolio == null)
+        // Value the detached snapshot only. A failed refresh must not reuse the last fill.
+        await Task.WhenAll(portfolio.Positions.Select(async position =>
         {
-            portfolio = new Portfolio() { DiscordUserId = userId.ToString(), CashBalance = defaultBalance };
-            await this.db.Portfolios.AddAsync(portfolio);
-        }
-
-
-        await this.EnrichPortfolioAsync(portfolio);
-
-        await this.db.SaveChangesAsync();
+            try
+            {
+                var quote = await client.GetQuoteAsync(Instrument.From(position));
+                // A valid unit price can still overflow or round to zero for this holding.
+                quote.ValueFor(position.Quantity);
+                position.LatestPrice = quote.Price;
+            }
+            catch (TradingException)
+            {
+                position.LatestPrice = null;
+            }
+        }));
 
         return portfolio;
     }
 
-    public async Task<ISecurityPrice> MarketBuy(ulong userId, Trade trade)
+    public async Task<Quote> MarketBuy(ulong userId, Trade trade)
     {
-        // Gonna stop shorts until I can figure out how to charge margin 
-        // and stop infinite leverage.
-        if (trade.Quantity <= 0)
+        var instrument = new Instrument(trade.SecurityType, trade.Symbol);
+        var quantity = trade.Quantity ?? throw new TradingException("Specify a quantity to buy.");
+        ValidateQuantity(instrument, quantity);
+        var quote = await client.GetQuoteAsync(instrument);
+        var cost = quote.ValueFor(quantity);
+
+        return await this.UpdateAsync(userId, portfolio =>
         {
-            throw new Exception("Cannot complete short trades.");
-        }
-
-        var executionPrice = await this.GetPriceAsync(trade.Symbol, trade.SecurityType);
-
-        var portfolio = await this.GetPortfolioAsync(userId);
-
-        var tradePrice = trade.Quantity * executionPrice.Price;
-
-        if (portfolio.CashBalance <= tradePrice)
-        {
-            throw new Exception("Insufficient funds. AKA too poor");
-        }
-
-        using (var transaction = await this.db.Database.BeginTransactionAsync())
-        {
-            try
+            if (cost > portfolio.CashBalance)
             {
-                portfolio.CashBalance -= tradePrice ?? 0;
-
-                var position = portfolio.Positions
-                    .FirstOrDefault(m => m.SecurityType == trade.SecurityType && m.Symbol == trade.Symbol);
-
-                if (position == null)
-                {
-                    position = new Position() { Symbol = trade.Symbol.ToUpper(), SecurityType = trade.SecurityType };
-                    portfolio.Positions.Add(position);
-                    position.PortfolioId = portfolio.PortfolioId;
-                    await this.db.Positions.AddAsync(position);
-                }
-
-                position.Symbol = position.Symbol.ToUpper();
-
-                var totalQuantity = position.Quantity + trade.Quantity ?? 0;
-                var oldWeightedPrice = position.Quantity / totalQuantity * position.AveragePrice;
-                var newWeightedPrice = trade.Quantity / totalQuantity * executionPrice.Price ?? 0;
-
-                position.Quantity += trade.Quantity ?? 0;
-                position.LatestPrice = executionPrice.Price ?? 0;
-                position.AveragePrice = oldWeightedPrice + newWeightedPrice;
-
-                await transaction.CommitAsync();
-
-                await this.db.SaveChangesAsync();
+                throw new TradingException("Insufficient cash for this purchase.");
             }
-            catch (Exception)
+
+            var position = portfolio.Positions.SingleOrDefault(p => Instrument.From(p) == instrument);
+            if (position == null)
             {
-                await transaction.RollbackAsync();
-                throw;
+                position = new Position { Symbol = instrument.Symbol, SecurityType = instrument.Type };
+                portfolio.Positions.Add(position);
             }
-        }
 
-        return executionPrice;
+            var newQuantity = AddExact(position.Quantity, quantity);
+            position.AveragePrice = position.Quantity == 0
+                ? quote.Price
+                : (position.Quantity * position.AveragePrice + cost) / newQuantity;
+            position.Quantity = newQuantity;
+            position.LatestPrice = quote.Price;
+            portfolio.CashBalance = AddExact(portfolio.CashBalance, -cost);
+            return quote;
+        });
     }
 
-    public async Task<ISecurityPrice> MarketSell(ulong userId, Trade trade)
+    public async Task<Quote> MarketSell(ulong userId, Trade trade)
     {
-        if (trade.Quantity is not null and <= 0)
+        var instrument = new Instrument(trade.SecurityType, trade.Symbol);
+        var requested = trade.Quantity;
+        if (requested.HasValue)
         {
-            throw new Exception("Invalid Quantity");
+            ValidateQuantity(instrument, requested.Value);
         }
 
-        var executionPrice = await this.GetPriceAsync(trade.Symbol, trade.SecurityType);
-
-        var portfolio = await this.GetPortfolioAsync(userId);
-
-        var position = portfolio.Positions
-            .FirstOrDefault(p => p.SecurityType == trade.SecurityType && p.Symbol == trade.Symbol);
-
-        if (position == null)
+        var quote = await client.GetQuoteAsync(instrument);
+        return await this.UpdateAsync(userId, portfolio =>
         {
-            throw new Exception($"You do not own any {trade.Symbol}");
-        }
-
-        var sellQuantity = trade.Quantity ?? position.Quantity;
-
-        if (sellQuantity > position.Quantity)
-        {
-            throw new Exception($"You do not have {sellQuantity} of {trade.Symbol}. Maximum that can be sold is: {position.Quantity}");
-        }
-
-        using (var transaction = await this.db.Database.BeginTransactionAsync())
-        {
-            try
+            var position = portfolio.Positions.SingleOrDefault(p => Instrument.From(p) == instrument)
+                ?? throw new TradingException("You do not hold this security.");
+            var quantity = requested ?? position.Quantity;
+            if (quantity > position.Quantity)
             {
-                portfolio.CashBalance += sellQuantity * executionPrice.Price ?? 0;
-
-                if (sellQuantity == position.Quantity)
-                {
-                    this.db.Remove(position);
-                }
-                else
-                {
-                    position.Quantity -= trade.Quantity ?? 0;
-                }
-
-                await transaction.CommitAsync();
-                await this.db.SaveChangesAsync();
+                throw new TradingException("You cannot sell more than you hold.");
             }
-            catch (Exception)
+
+            portfolio.CashBalance = AddExact(portfolio.CashBalance, quote.ValueFor(quantity));
+            if (quantity == position.Quantity)
             {
-                await transaction.RollbackAsync();
-                throw;
+                portfolio.Positions.Remove(position);
             }
-        }
+            else
+            {
+                position.Quantity = AddExact(position.Quantity, -quantity);
+                position.LatestPrice = quote.Price;
+            }
 
-        return executionPrice;
+            return quote;
+        });
     }
 
     public async Task<decimal> Liquidate(ulong userId)
     {
-        var portfolio = await this.GetPortfolioAsync(userId);
-
-        var positions = await this.db.Positions.AsQueryable().Where(m => m.PortfolioId == portfolio.PortfolioId).ToListAsync();
-
-        if (!positions.Any())
+        var snapshot = await this.ReadAsync(userId);
+        if (snapshot == null || snapshot.Positions.Count == 0)
         {
-            throw new Exception("You have no open positions.");
+            throw new TradingException("You have no open positions.");
         }
 
-        var portfolioValue = positions.Sum(m => m.MarketValue);
-
-        using (var transaction = await this.db.Database.BeginTransactionAsync())
+        var quotes = await Task.WhenAll(snapshot.Positions.Select(p => client.GetQuoteAsync(Instrument.From(p))));
+        var prices = quotes.ToDictionary(q => q.Instrument);
+        return await this.UpdateAsync(userId, portfolio =>
         {
-            try
+            // Do not sell holdings acquired or resized while prices were in flight.
+            if (!Holdings(snapshot).SequenceEqual(Holdings(portfolio)))
             {
-                portfolio.CashBalance += portfolioValue;
-
-                this.db.RemoveRange(positions);
-
-                await transaction.CommitAsync();
-                await this.db.SaveChangesAsync();
+                throw new TradingException("Your holdings changed while pricing them. Retry liquidation.");
             }
-            catch (Exception)
+
+            var proceeds = 0m;
+            foreach (var position in portfolio.Positions)
             {
-                await transaction.RollbackAsync();
-                throw;
+                proceeds = AddExact(proceeds, prices[Instrument.From(position)].ValueFor(position.Quantity));
             }
-        }
 
-        return portfolioValue;
+            portfolio.CashBalance = AddExact(portfolio.CashBalance, proceeds);
+            portfolio.Positions.Clear();
+            return proceeds;
+        });
+
+        static IEnumerable<(int, Instrument, decimal)> Holdings(Portfolio p) =>
+            p.Positions.OrderBy(x => x.PositionId).Select(x => (x.PositionId, Instrument.From(x), x.Quantity));
     }
 
-    public async Task SetBalance(ulong userId, decimal newBalance)
+    public Task SetBalance(ulong userId, decimal newBalance)
     {
-        var portfolio = await this.db.Portfolios.AsQueryable().FirstAsync(m => m.DiscordUserId == userId.ToString());
+        if (newBalance < 0)
+        {
+            throw new TradingException("Cash cannot be negative.");
+        }
 
-        portfolio.CashBalance = newBalance;
+        return this.UpdateAsync(userId, p => p.CashBalance = newBalance);
+    }
 
-        await this.db.SaveChangesAsync();
+    private async Task<Portfolio> ReadAsync(ulong userId)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        var id = userId.ToString(CultureInfo.InvariantCulture);
+        return await db.Portfolios.AsNoTracking().Include(p => p.Positions).SingleOrDefaultAsync(p => p.DiscordUserId == id);
+    }
+
+    private async Task<T> UpdateAsync<T>(ulong userId, Func<Portfolio, T> update)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        // Microsoft.Data.Sqlite takes the write lock at BEGIN IMMEDIATE, before this read.
+        // Keep all provider I/O outside the transaction. Disposal rolls back failed writes.
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var id = userId.ToString(CultureInfo.InvariantCulture);
+        var portfolio = await db.Portfolios.Include(p => p.Positions).SingleOrDefaultAsync(p => p.DiscordUserId == id);
+        if (portfolio == null)
+        {
+            portfolio = new Portfolio { DiscordUserId = id, CashBalance = DefaultBalance };
+            db.Portfolios.Add(portfolio);
+        }
+
+        T result;
+        try
+        {
+            result = update(portfolio);
+        }
+        catch (OverflowException)
+        {
+            throw new TradingException("This trade exceeds the supported range. Your account is unchanged.");
+        }
+
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
+        return result;
+    }
+
+    private static void ValidateQuantity(Instrument instrument, decimal quantity)
+    {
+        if (quantity <= 0 || (instrument.Type == SecurityType.Stock && quantity != decimal.Truncate(quantity)))
+        {
+            throw new TradingException("Use a positive quantity and whole shares for stocks.");
+        }
+    }
+
+    private static decimal AddExact(decimal value, decimal delta)
+    {
+        // Decimal can silently round away a small debit or credit when the balance is large.
+        var result = value + delta;
+        if (result - value != delta || result - delta != value)
+        {
+            throw new TradingException("Amount exceeds the supported precision.");
+        }
+
+        return result;
     }
 }

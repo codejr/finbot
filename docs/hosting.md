@@ -42,6 +42,6 @@ The first command refuses to overwrite a nonempty volume. Never start the restor
 
 ## Updating and rolling back
 
-Record the running revision and make a verified backup first. Stop the old worker before starting the new one. Rebuild at the chosen revision, run `docker compose run --rm finbot --migrate`, then repeat the connection and portfolio checks above.
+Record the running revision and make a verified backup first. For an existing game, [check for conflicting accounts or positions](trading.md#upgrade-an-existing-game) on a copy. Stop the old worker before starting the new one. Rebuild at the chosen revision, run `docker compose run --rm finbot --migrate`, then repeat the connection and portfolio checks above.
 
 If startup fails, stop the new container and rebuild the previous revision. If a migration changed the schema incompatibly, restore the pre-upgrade database into a fresh volume before starting that revision. Retain the failed volume for investigation. A restore discards trades made since the backup.

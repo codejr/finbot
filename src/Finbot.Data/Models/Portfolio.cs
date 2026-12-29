@@ -1,6 +1,7 @@
 namespace Finbot.Data.Models;
+using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.Globalization;
 using System.Text;
 
 public class Portfolio
@@ -13,21 +14,38 @@ public class Portfolio
 
     public List<Position> Positions { get; } = new List<Position>();
 
-    public decimal MarketValue => this.Positions.Sum(p => p.MarketValue) + this.CashBalance;
+    public decimal? MarketValue => this.Total(this.CashBalance, p => p.MarketValue);
 
-    public decimal UnrealizedPnL => this.MarketValue - this.Positions.Sum(p => p.AveragePrice * p.Quantity);
+    public decimal? UnrealizedPnL => this.Total(0m, p => p.UnrealizedPnl);
+
+    private decimal? Total(decimal? total, Func<Position, decimal?> value)
+    {
+        // Unlike Enumerable.Sum, nullable addition propagates an unavailable price.
+        try
+        {
+            foreach (var position in this.Positions)
+            {
+                total += value(position);
+            }
+
+            return total;
+        }
+        catch (OverflowException)
+        {
+            return null;
+        }
+    }
 
     public override string ToString()
     {
         var sb = new StringBuilder();
         foreach (var position in this.Positions)
         {
-            sb.Append($"{position.Symbol} - {position.SecurityType} - Market Value: {position.MarketValue:C} - Unrealized PnL:{position.UnrealizedPnl:C}\r\n");
+            sb.AppendLine(CultureInfo.CurrentCulture, $"{position.Symbol} - {position.SecurityType} - {position.Valuation}");
         }
-        sb.Append($"Cash: { this.CashBalance:C}\r\n");
 
-        sb.Append($"**Total Market Value: {this.MarketValue:C}**");
-
+        sb.AppendLine(CultureInfo.CurrentCulture, $"Cash: {this.CashBalance:C}");
+        sb.Append(CultureInfo.CurrentCulture, $"**Total Market Value: {this.MarketValue?.ToString("C", CultureInfo.CurrentCulture) ?? "Unavailable"}**");
         return sb.ToString();
     }
 }

@@ -9,6 +9,7 @@ using Finbot.Core;
 using Finbot.Core.IEX;
 using Finbot.Core.Portfolios;
 using Finbot.Data;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -28,9 +29,13 @@ internal static class Program
             return ConfigurationError("Set database__name to a writable SQLite file path.");
         }
 
+        var services = builder.Services;
+        var connectionString = new SqliteConnectionStringBuilder { DataSource = database }.ToString();
+        services.AddDbContextFactory<FinbotDataContext>(options => options.UseSqlite(connectionString));
         if (migrateOnly)
         {
-            await using var db = new FinbotDataContext(database);
+            using var migrationHost = builder.Build();
+            await using var db = await migrationHost.Services.GetRequiredService<IDbContextFactory<FinbotDataContext>>().CreateDbContextAsync();
             var pending = (await db.Database.GetPendingMigrationsAsync()).Count();
             await db.Database.MigrateAsync();
             Console.WriteLine($"SQLite ready. Applied {pending} migration(s).");
@@ -43,8 +48,6 @@ internal static class Program
             return ConfigurationError("Set discord__token to connect a bot, or use --migrate for SQLite only.");
         }
 
-        var services = builder.Services;
-        services.AddSingleton(_ => new FinbotDataContext(database));
         services.AddSingleton<IPortfolioService, PortfolioService>();
         services.AddSingleton(_ => new DiscordSocketClient(new DiscordSocketConfig
         {
@@ -83,7 +86,11 @@ internal static class Program
         }
 
         var host = builder.Build();
-        await host.Services.GetRequiredService<FinbotDataContext>().Database.MigrateAsync();
+        await using (var db = await host.Services.GetRequiredService<IDbContextFactory<FinbotDataContext>>().CreateDbContextAsync())
+        {
+            await db.Database.MigrateAsync();
+        }
+
         await host.RunAsync();
         return 0;
     }

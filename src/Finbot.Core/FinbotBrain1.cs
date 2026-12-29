@@ -6,6 +6,7 @@ using Discord;
 using Discord.Commands;
 using Discord.WebSocket;
 using Finbot.Core.IEX;
+using Finbot.Core.Portfolios;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -145,10 +146,10 @@ public class FinbotBrain : IFinbotBrain
                 case CommandError.UnmetPrecondition:
                     break;
                 case CommandError.Exception:
-                    if (result is ExecuteResult { Exception: ArgumentException { ParamName: "symbol" } } &&
-                        this.services.GetRequiredService<IFinDataClient>() is SampleFinDataClient)
+                    if (result is ExecuteResult { Exception: { } error } && error.GetBaseException() is TradingException failure)
                     {
-                        await context.Channel.SendMessageAsync("Sample mode supports TSLA and AAPL for stocks, BTCUSD and ETHUSD for crypto.");
+                        await context.Channel.SendMessageAsync(failure.Message, allowedMentions: AllowedMentions.None);
+                        return;
                     }
                     break;
                 case CommandError.Unsuccessful:
