@@ -1,5 +1,7 @@
 # Hosting and recovering a development game
 
+For Fly.io, follow the [single-worker deployment and recovery guide](fly.md). The instructions below use Docker Compose on a Linux host.
+
 For a small group, use one Linux worker with a persistent disk. A [DigitalOcean Basic Droplet](https://www.digitalocean.com/pricing/droplets) with 1 GiB RAM and 25 GiB SSD is about $6/month before optional backups, tax, traffic overages and data subscriptions. Check pricing before deployment. The worker needs outbound Discord access and stays running without HTTP requests.
 
 An offline sizing check on .NET 11 peaked near 156 MiB with 1,000 portfolios and 20,000 positions. The SQLite file was about 1.1 MiB. This excluded the live Discord connection, host OS and container build. Check `docker stats --no-stream` and available disk under actual load before choosing a smaller host.

@@ -1,0 +1,28 @@
+# Supply your own app name with --app. See docs/fly.md for the single-worker deploy.
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = "30s"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  marketdata__mode = "sample"
+  database__name = "/data/finbot.db"
+
+# The worker migrates SQLite on startup with this volume attached.
+[[mounts]]
+  source = "finbot_data"
+  destination = "/data"
+  initial_size = "1gb"
+  scheduled_snapshots = true
+  snapshot_retention = 5
+
+# Discord uses an outbound connection. There is no HTTP service to wake the bot.
+[[restart]]
+  policy = "always"
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory = "512mb"

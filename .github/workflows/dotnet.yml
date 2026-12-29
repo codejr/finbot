@@ -7,6 +7,35 @@ on:
     branches: [ master ]
 
 jobs:
+  fly-config:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v7
+    - uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa
+      with:
+        version: "0.5.44"
+    - name: Validate Fly configuration without deploying
+      # flyctl checks for a nonempty token even when validating a local file.
+      env:
+        FLY_API_TOKEN: unused-for-local-validation
+      run: flyctl config validate --strict --app finbot-ci
+    - name: Check the Discord worker and SQLite volume
+      shell: python
+      run: |
+        import pathlib
+        import tomllib
+
+        config = tomllib.loads(pathlib.Path("fly.toml").read_text())
+        assert not config.get("services") and "http_service" not in config, "Finbot needs no public listener"
+        assert config["restart"][0]["policy"] == "always", "The worker must restart without incoming traffic"
+        assert config["env"]["marketdata__mode"] == "sample", "Default to fixed prices"
+        assert "discord__token" not in config["env"], "Use Fly secrets for the Discord token"
+        mount, = config["mounts"]
+        database = pathlib.PurePosixPath(config["env"]["database__name"])
+        assert database.parent == pathlib.PurePosixPath(mount["destination"]), "SQLite must live on the Fly Volume"
+
   build:
 
     runs-on: ubuntu-latest
