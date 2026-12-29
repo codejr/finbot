@@ -16,7 +16,7 @@ public class Position
 
     public decimal AveragePrice { get; set; }
 
-    public decimal LatestPrice { get; set; }
+    public decimal? LatestPrice { get; set; }
 
     public SecurityType SecurityType { get; set; }
 
@@ -24,7 +24,11 @@ public class Position
 
     public Portfolio Portfolio { get; set; }
 
-    public decimal UnrealizedPnl => this.Quantity * (this.LatestPrice - this.AveragePrice);
+    public decimal? UnrealizedPnl => this.LatestPrice is > 0 ? this.Quantity * (this.LatestPrice - this.AveragePrice) : null;
 
-    public decimal MarketValue => this.LatestPrice * this.Quantity;
+    public decimal? MarketValue => this.LatestPrice is > 0 ? this.LatestPrice * this.Quantity : null;
+
+    public string Valuation => this.LatestPrice is > 0
+        ? $"Market Value: {this.MarketValue:C} - Unrealized PnL: {this.UnrealizedPnl:C}"
+        : "Price unavailable";
 }

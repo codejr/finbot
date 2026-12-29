@@ -19,7 +19,7 @@ public class FinDataClient : IFinDataClient
 
     public async Task<ISecurityPrice> GetCryptoPriceAsync(string symbol)
     {
-        var request = new RestRequest($"/crypto/{symbol}/price", Method.Get);
+        var request = new RestRequest($"/crypto/{Uri.EscapeDataString(symbol)}/price", Method.Get);
 
         var result = await this.client.ExecuteAsync<CryptoPriceResult>(request);
 
@@ -28,12 +28,12 @@ public class FinDataClient : IFinDataClient
             throw new ArgumentException($"Symbol {symbol} not found");
         }
 
-        return result.Data;
+        return result.IsSuccessful ? result.Data : null;
     }
 
     public async Task<ISecurityPrice> GetPriceAsync(string symbol)
     {
-        var request = new RestRequest($"/stock/{symbol}/quote", Method.Get);
+        var request = new RestRequest($"/stock/{Uri.EscapeDataString(symbol)}/quote", Method.Get);
 
         var result = await this.client.ExecuteAsync<StockQuote>(request);
 
@@ -42,6 +42,6 @@ public class FinDataClient : IFinDataClient
             throw new ArgumentException($"Symbol {symbol} not found");
         }
 
-        return result.Data;
+        return result.IsSuccessful ? result.Data : null;
     }
 }

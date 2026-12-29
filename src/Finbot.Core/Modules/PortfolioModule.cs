@@ -27,27 +27,30 @@ public class PortfolioModule : ModuleBase<SocketCommandContext>
         user ??= this.Context.Message.Author;
 
         var portfolio = await this.portfolioManager.GetPortfolioAsync(user.Id);
+        var embed = BuildPortfolioEmbed(user.Username, portfolio);
+        this.logger.LogInformation("{User} viewed the portfolio of {Owner}", this.Context.User.Username, user.Username);
+        await this.ReplyAsync(null, false, embed);
+    }
 
+    public static Embed BuildPortfolioEmbed(string username, Portfolio portfolio)
+    {
         var fields = portfolio.Positions
             .Select(p => new EmbedFieldBuilder()
-                    .WithName($"{p.Symbol.ToUpper()} - {p.SecurityType}")
-                    .WithValue($"Market Value: {p.MarketValue:C} Unrealized PnL: {p.UnrealizedPnl:C}"))
+                    .WithName($"{p.Symbol} - {p.SecurityType}")
+                    .WithValue(p.Valuation))
             .ToList();
 
-        fields.AddRange(new[]
-        {
-                new EmbedFieldBuilder().WithName("Cash").WithValue($"{portfolio.CashBalance:C}"),
-                new EmbedFieldBuilder().WithName("Totals").WithValue($"**Market Value: {portfolio.MarketValue:C}**")
-            });
+        var totals = portfolio.MarketValue is decimal value && portfolio.UnrealizedPnL is decimal pnl
+            ? $"**Market Value: {value:C}** - Unrealized PnL: {pnl:C}"
+            : "Portfolio totals unavailable.";
 
-        this.logger.LogInformation($"{this.Context.User.Username} - viewd {user?.Username ?? "self"}'s portfolio");
-
-        var embed = new EmbedBuilder()
-            .WithTitle($"{user.Username}'s Portfolio")
+        return new EmbedBuilder()
+            .WithTitle($"{username}'s Portfolio")
             .WithColor(Color.Gold)
-            .WithFields(fields);
-
-        await this.ReplyAsync(null, false, embed.Build());
+            .WithFields(fields)
+            .AddField("Cash", $"{portfolio.CashBalance:C}")
+            .AddField("Totals", totals)
+            .Build();
     }
 
     [Command("buy")]
@@ -58,13 +61,13 @@ public class PortfolioModule : ModuleBase<SocketCommandContext>
         var trade = new Trade()
         {
             Quantity = quantity,
-            Symbol = symbol.ToUpper(),
+            Symbol = symbol,
             SecurityType = SecurityType.Stock
         };
 
         var result = await this.portfolioManager.MarketBuy(this.Context.Message.Author.Id, trade);
 
-        var msg = $"Stock buy trade executed for *{quantity}* shares of *{result.Symbol}* at *{result.Price?.ToString("C")}*";
+        var msg = $"Stock buy trade executed for *{quantity}* shares of *{result.Symbol}* at *{PricingModule.Dollars(result.Price)}*";
 
         this.logger.LogInformation($"{this.Context.User.Username} - {msg}");
 
@@ -79,13 +82,13 @@ public class PortfolioModule : ModuleBase<SocketCommandContext>
         var trade = new Trade()
         {
             Quantity = quantity,
-            Symbol = symbol.ToUpper(),
+            Symbol = symbol,
             SecurityType = SecurityType.Crypto
         };
 
         var result = await this.portfolioManager.MarketBuy(this.Context.Message.Author.Id, trade);
 
-        var msg = $"Crypto buy trade executed for *{quantity}* of *{result.Symbol}* at *{result.Price?.ToString("C")}*";
+        var msg = $"Crypto buy trade executed for *{quantity}* of *{result.Symbol}* at *{PricingModule.Dollars(result.Price)}*";
 
         this.logger.LogInformation($"{this.Context.User.Username} - {msg}");
 
@@ -93,20 +96,19 @@ public class PortfolioModule : ModuleBase<SocketCommandContext>
     }
 
     [Command("sell")]
-    [Alias("sell")]
     [Summary("Sell stock. E.g. !sell TSLA 10")]
     public async Task StockSell(string symbol, int? quantity = null)
     {
         var trade = new Trade()
         {
             Quantity = quantity,
-            Symbol = symbol.ToUpper(),
+            Symbol = symbol,
             SecurityType = SecurityType.Stock
         };
 
         var result = await this.portfolioManager.MarketSell(this.Context.Message.Author.Id, trade);
 
-        var msg = $"Stock sell trade executed for *{quantity?.ToString() ?? "all"}* of *{result.Symbol}* at *{result.Price?.ToString("C")}*";
+        var msg = $"Stock sell trade executed for *{quantity?.ToString() ?? "all"}* of *{result.Symbol}* at *{PricingModule.Dollars(result.Price)}*";
 
         this.logger.LogInformation($"{this.Context.User.Username} - {msg}");
 
@@ -121,13 +123,13 @@ public class PortfolioModule : ModuleBase<SocketCommandContext>
         var trade = new Trade()
         {
             Quantity = quantity,
-            Symbol = symbol.ToUpper(),
+            Symbol = symbol,
             SecurityType = SecurityType.Crypto
         };
 
         var result = await this.portfolioManager.MarketSell(this.Context.Message.Author.Id, trade);
 
-        var msg = $"Crypto sell trade executed for *{quantity?.ToString() ?? "all"}* of *{result.Symbol}* at *{result.Price?.ToString("C")}*";
+        var msg = $"Crypto sell trade executed for *{quantity?.ToString() ?? "all"}* of *{result.Symbol}* at *{PricingModule.Dollars(result.Price)}*";
 
         this.logger.LogInformation($"{this.Context.User.Username} - {msg}");
 
@@ -143,7 +145,7 @@ public class PortfolioModule : ModuleBase<SocketCommandContext>
 
         this.logger.LogInformation($"{this.Context.User.Username} liquidated own portfolio for {mv}");
 
-        await this.ReplyAsync($"You sold everything you had for **{mv:C}**");
+        await this.ReplyAsync($"You sold everything you had for **{PricingModule.Dollars(mv)}**");
     }
 
     [Command("liquidate")]
@@ -156,7 +158,7 @@ public class PortfolioModule : ModuleBase<SocketCommandContext>
 
         this.logger.LogInformation($"{this.Context.User.Username} liquidated {user.Username}'s portfolio for {mv}");
 
-        await this.ReplyAsync($"{user.Username} was forced to sell everything for **{mv:C}**");
+        await this.ReplyAsync($"{user.Username} was forced to sell everything for **{PricingModule.Dollars(mv)}**");
     }
 
     [Command("setbalance")]

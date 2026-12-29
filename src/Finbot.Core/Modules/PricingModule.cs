@@ -2,6 +2,8 @@ namespace Finbot.Core.Modules;
 using System.Threading.Tasks;
 using Discord.Commands;
 using Finbot.Core.IEX;
+using Finbot.Core.Models;
+using Finbot.Data.Models;
 
 public class PricingModule : ModuleBase<SocketCommandContext>
 {
@@ -9,7 +11,11 @@ public class PricingModule : ModuleBase<SocketCommandContext>
 
     public PricingModule(IFinDataClient finDataClient) => this.finDataClient = finDataClient;
 
-    private static string FormatPrice(string symbol, decimal? price, decimal quantity) => $":moneybag: Price for {quantity} of **{symbol}** at **${price * quantity:0.00#####}**";
+    // Show sub-cent execution prices without suggesting that cheap assets are free.
+    internal static string Dollars(decimal amount) => $"${amount:0.00##########################}";
+
+    private static string FormatPrice(Quote quote, decimal quantity) =>
+        $":moneybag: Price for {quantity} of **{quote.Symbol}** at **{Dollars(quote.ValueFor(quantity))}**";
 
     [Command("price")]
     [Alias("p")]
@@ -17,9 +23,9 @@ public class PricingModule : ModuleBase<SocketCommandContext>
     [Remarks("`!price [Symbol]`")]
     public async Task StockPriceAsync(string symbol, int quantity = 1)
     {
-        var priceResponce = await this.finDataClient.GetPriceAsync(symbol);
+        var quote = await this.finDataClient.GetQuoteAsync(new Instrument(SecurityType.Stock, symbol));
 
-        await this.ReplyAsync(FormatPrice(priceResponce.Symbol, priceResponce.Price, quantity));
+        await this.ReplyAsync(FormatPrice(quote, quantity));
     }
 
     [Command("pricecrypto")]
@@ -28,8 +34,8 @@ public class PricingModule : ModuleBase<SocketCommandContext>
     [Remarks("`!pricecrypto [Symbol]`")]
     public async Task CryptoPriceAsync(string symbol, decimal quantity = 1.0m)
     {
-        var priceResponce = await this.finDataClient.GetCryptoPriceAsync(symbol);
+        var quote = await this.finDataClient.GetQuoteAsync(new Instrument(SecurityType.Crypto, symbol));
 
-        await this.ReplyAsync(FormatPrice(priceResponce.Symbol, priceResponce.Price, quantity));
+        await this.ReplyAsync(FormatPrice(quote, quantity));
     }
 }
